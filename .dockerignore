@@ -1,0 +1,6 @@
+node_modules/
+legacy-cpp/
+.git/
+Dockerfile
+.dockerignore
+*.md

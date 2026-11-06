@@ -1,0 +1,23 @@
+{
+  "name": "correcta-evaluation-testcase-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/main.ts",
+    "dev": "bun --watch run src/main.ts",
+    "test": "bun run proto:gen && bun test",
+    "typecheck": "bun run proto:gen && tsc --noEmit",
+    "proto:gen": "rm -rf src/generated && proto-loader-gen-types --keepCase --longs=String --enums=String --defaults --oneofs --grpcLib=@grpc/grpc-js --outDir=src/generated proto/runner.proto"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
+    "signale": "^1.4.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "@types/signale": "^1.4.7",
+    "typescript": "^7.0.2"
+  }
+}
