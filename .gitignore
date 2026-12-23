@@ -3,3 +3,4 @@ build/
 out/
 .cache/
 src/generated/
+legacy-cpp/
