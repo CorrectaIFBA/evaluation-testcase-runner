@@ -18,13 +18,14 @@ service Runner {
 message ExecuteRequest {
   string execution_id = 1;
   string language = 2;
-  string source_code = 3;
+  string harness = 3;
+  string source_code = 4;
 
-  repeated TestCase test_cases = 4;
+  repeated TestCase test_cases = 5;
 
-  CompilationLimits compilation_limits = 5;
-  uint64 max_output_bytes = 6;
-  uint32 max_parallel_test_cases = 7;
+  CompilationLimits compilation_limits = 6;
+  uint64 max_output_bytes = 7;
+  uint32 max_parallel_test_cases = 8;
 }
 
 message TestCase {
@@ -170,8 +171,11 @@ message TestCaseStatus {
 
 message ExecutionStatusResponse {
   string execution_id = 1;
-  ExecutionStatus status = 2;
-  optional string error_message = 3;
+  
+  optional uint64 sequence_number = 2;
+  
+  ExecutionStatus status = 3;
+  optional string error_message = 4;
 
-  repeated TestCaseStatus test_cases = 4;
+  repeated TestCaseStatus test_cases = 5;
 }

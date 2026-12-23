@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_LIMITS, type Limits } from "../src/common/config";
+import { DEFAULT_LIMITS, type Limits } from "../src/common/limits";
 import type { ExecuteRequest } from "../src/proto";
-import { validateExecuteRequest } from "../src/services/validation";
+import { validateExecuteRequest } from "../src/grpc/validation/execute-request";
 
 const UINT64_MAX = "18446744073709551615";
 
@@ -20,7 +20,8 @@ const limits: Limits = {
 
 const valid = (): ExecuteRequest => ({
   execution_id: "e1",
-  language: "cpp",
+  language: "C",
+  harness: "",
   source_code: "int main() {}",
   test_cases: [{ testcase_id: "t1", input: "1 2", time_limit_ms: "1000", memory_limit_bytes: "500" }],
   compilation_limits: { time_limit_ms: "3000", memory_limit_bytes: "2000" },
@@ -28,7 +29,6 @@ const valid = (): ExecuteRequest => ({
   max_parallel_test_cases: 1,
 });
 
-/** Returns the error message, or null when the request is accepted. */
 function errorOf(request: ExecuteRequest, customLimits: Limits = limits): string | null {
   const result = validateExecuteRequest(request, customLimits);
 
@@ -59,8 +59,9 @@ describe("validateExecuteRequest: result", () => {
       ok: true,
       request: {
         executionId: "e1",
-        language: "cpp",
+        language: "C",
         sourceCode: "int main() {}",
+        harness: null,
         testCases: [{ id: "t1", input: "1 2", timeLimitMs: 1000, memoryLimitBytes: 500 }],
         compilation: { timeLimitMs: 3000, memoryLimitBytes: 2000 },
         maxOutputBytes: 100,
@@ -103,12 +104,12 @@ describe("validateExecuteRequest: language allowlist", () => {
   });
 
   test("supported language outside the configured allowlist fails", () => {
-    expect(errorOf(valid(), { ...limits, languages: [] })).toBe("unsupported language: cpp");
+    expect(errorOf(valid(), { ...limits, languages: [] })).toBe("unsupported language: C");
   });
 
   test("language match is exact", () => {
-    expect(errorOf({ ...valid(), language: "CPP" })).not.toBeNull();
-    expect(errorOf({ ...valid(), language: "cpp " })).not.toBeNull();
+    expect(errorOf({ ...valid(), language: "c" })).not.toBeNull();
+    expect(errorOf({ ...valid(), language: "C " })).not.toBeNull();
   });
 });
 
@@ -118,8 +119,20 @@ describe("validateExecuteRequest: sizes", () => {
     expect(errorOf({ ...valid(), source_code: "x".repeat(101) })).toBe("source_code must be at most 100 bytes");
   });
 
+  test("harness: empty means none, cap passes, cap + 1 fails", () => {
+    const harnessOf = (harness: string) => {
+      const result = validateExecuteRequest({ ...valid(), harness }, limits);
+
+      return result.ok ? result.request.harness : result.error;
+    };
+
+    expect(harnessOf("")).toBeNull();
+    expect(harnessOf("x".repeat(100))).toBe("x".repeat(100));
+    expect(harnessOf("x".repeat(101))).toBe("harness must be at most 100 bytes");
+  });
+
   test("source_code is measured in UTF-8 bytes, not characters", () => {
-    // "é" is 2 bytes: 50 characters = 100 bytes passes, 51 characters = 102 bytes fails.
+    // "é" is 2 bytes in UTF-8.
     expect(errorOf({ ...valid(), source_code: "é".repeat(50) })).toBeNull();
     expect(errorOf({ ...valid(), source_code: "é".repeat(51) })).not.toBeNull();
   });
@@ -163,7 +176,7 @@ describe("validateExecuteRequest: resource limits (uint64)", () => {
   }
 
   test("values above Number.MAX_SAFE_INTEGER do not round down into range", () => {
-    // 2^53 + 1 rounds to 2^53 as a JS number; BigInt keeps it exact, so it is still rejected.
+    // 2^53 + 1 rounds to 2^53 as a JS number.
     const bigLimits = { ...limits, maxOutputBytes: Number.MAX_SAFE_INTEGER };
 
     expect(errorOf({ ...valid(), max_output_bytes: "9007199254740993" }, bigLimits)).not.toBeNull();

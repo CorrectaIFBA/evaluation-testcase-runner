@@ -1,0 +1,27 @@
+import { log, type SandboxConfig } from "../common";
+import { IsolateSandbox } from "./isolate/isolate-sandbox";
+import { LocalSandbox } from "./local/local-sandbox";
+import type { Sandbox } from "./sandbox";
+
+export function createSandbox(config: SandboxConfig): Sandbox {
+  if (config.kind === "local") {
+    log.warn("sandbox_unisolated", { sandbox: "local", slots: config.slots });
+
+    return new LocalSandbox(config.slots);
+  }
+
+  if (!Bun.which(config.isolatePath)) {
+    throw new Error(`isolate not found at "${config.isolatePath}"`);
+  }
+
+  const boxIds = Array.from({ length: config.slots }, (_, index) => config.firstBoxId + index);
+
+  log.info("sandbox_ready", {
+    sandbox: "isolate",
+    first_box_id: config.firstBoxId,
+    slots: config.slots,
+    box_bytes: config.boxBytes,
+  });
+
+  return new IsolateSandbox(config.isolatePath, boxIds, config.boxBytes);
+}

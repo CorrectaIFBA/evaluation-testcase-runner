@@ -1,8 +1,7 @@
-import { listenAddress, loadConfig, maxReceiveMessageBytes } from "./common/config";
-import { initLogging, log } from "./common/logging";
-import { UnimplementedExecutionEngine } from "./execution/unimplemented-engine";
-import { createRunnerService } from "./services/runner-service";
-import { GrpcServer } from "./server/grpc-server";
+import { initLogging, listenAddress, loadConfig, log } from "./common";
+import { SandboxedExecutionEngine } from "./execution";
+import { createSandbox } from "./sandbox";
+import { createRunnerService, GrpcServer, maxReceiveMessageBytes } from "./grpc";
 
 const SHUTDOWN_GRACE_MS = 10_000;
 
@@ -11,8 +10,8 @@ async function main(): Promise<void> {
 
   initLogging(config.logLevel);
 
-  // Plug in a real engine here by implementing ExecutionEngine.
-  const service = createRunnerService(new UnimplementedExecutionEngine(), config.limits);
+  const engine = new SandboxedExecutionEngine(createSandbox(config.sandbox), undefined, config.maxExecutions);
+  const service = createRunnerService(engine, config.limits);
   const server = new GrpcServer(listenAddress(config), service, {
     maxReceiveMessageBytes: maxReceiveMessageBytes(config.limits),
   });

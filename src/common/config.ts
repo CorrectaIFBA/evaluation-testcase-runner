@@ -1,146 +1,101 @@
+import { z } from "zod";
+import { DEFAULT_LIMITS, SUPPORTED_LANGUAGES, type Limits } from "./limits";
+
 export const LOG_LEVELS = ["trace", "debug", "info", "warning", "error", "critical", "off"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
-/** Languages this Runner build knows how to handle. RUNNER_LANGUAGES may only narrow this list. */
-export const SUPPORTED_LANGUAGES = ["cpp"] as const;
-export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
+const MIB = 1024 * 1024;
 
-/**
- * Runner-owned limits applied to every ExecuteRequest. Resource limits above a cap are rejected;
- * max_parallel_test_cases is a performance hint and is clamped to maxParallelTestCases instead.
- */
-export interface Limits {
-  languages: readonly SupportedLanguage[];
-  maxSourceBytes: number;
-  maxTestCases: number;
-  maxInputBytes: number;
-  maxTestCaseTimeMs: number;
-  maxTestCaseMemoryBytes: number;
-  maxCompilationTimeMs: number;
-  maxCompilationMemoryBytes: number;
-  maxOutputBytes: number;
-  maxParallelTestCases: number;
+export const SANDBOX_KINDS = ["isolate", "local"] as const;
+
+export interface SandboxConfig {
+  kind: (typeof SANDBOX_KINDS)[number];
+  slots: number;
+  isolatePath: string;
+  firstBoxId: number;
+  boxBytes: number;
 }
-
-type NumericLimit = Exclude<keyof Limits, "languages">;
-
-const KIB = 1024;
-const MIB = 1024 * KIB;
-
-export const DEFAULT_LIMITS: Limits = {
-  languages: SUPPORTED_LANGUAGES,
-  maxSourceBytes: 256 * KIB,
-  maxTestCases: 100,
-  maxInputBytes: 256 * KIB,
-  maxTestCaseTimeMs: 10_000,
-  maxTestCaseMemoryBytes: 512 * MIB,
-  maxCompilationTimeMs: 30_000,
-  maxCompilationMemoryBytes: 1024 * MIB,
-  maxOutputBytes: 16 * MIB,
-  maxParallelTestCases: 4,
-};
-
-/** Environment variable for each numeric limit. */
-const LIMIT_ENV: Record<NumericLimit, string> = {
-  maxSourceBytes: "RUNNER_MAX_SOURCE_BYTES",
-  maxTestCases: "RUNNER_MAX_TEST_CASES",
-  maxInputBytes: "RUNNER_MAX_INPUT_BYTES",
-  maxTestCaseTimeMs: "RUNNER_MAX_TEST_CASE_TIME_MS",
-  maxTestCaseMemoryBytes: "RUNNER_MAX_TEST_CASE_MEMORY_BYTES",
-  maxCompilationTimeMs: "RUNNER_MAX_COMPILATION_TIME_MS",
-  maxCompilationMemoryBytes: "RUNNER_MAX_COMPILATION_MEMORY_BYTES",
-  maxOutputBytes: "RUNNER_MAX_OUTPUT_BYTES",
-  maxParallelTestCases: "RUNNER_MAX_PARALLEL_TEST_CASES",
-};
-
-/** Bytes of protobuf framing allowed per test case (testcase_id, tags, numeric fields). */
-const TEST_CASE_OVERHEAD_BYTES = 512;
-
-/** Headroom on top of the largest valid request, for the remaining fields and framing. */
-const MESSAGE_HEADROOM_BYTES = 64 * KIB;
 
 export interface Config {
   host: string;
   port: number;
   logLevel: LogLevel;
+  /** Executions running at once; one more is refused with RESOURCE_EXHAUSTED instead of waiting. */
+  maxExecutions: number;
   limits: Limits;
+  sandbox: SandboxConfig;
 }
 
 export type Environment = Record<string, string | undefined>;
+
+const optional = <T extends z.ZodType>(schema: T) => z.preprocess((value) => (value === "" ? undefined : value), schema);
+
+const integer = (min: number, max: number) =>
+  z.string().regex(/^\d+$/, "must be a decimal integer").transform(Number).pipe(z.number().min(min).max(max));
+
+const limit = (fallback: number) => optional(integer(1, Number.MAX_SAFE_INTEGER).default(fallback));
+
+const languages = z
+  .string()
+  .transform((list) => list.split(",").map((language) => language.trim()))
+  .pipe(z.array(z.enum(SUPPORTED_LANGUAGES)).min(1));
+
+const EnvSchema = z.object({
+  RUNNER_HOST: optional(z.string().default("0.0.0.0")),
+  RUNNER_PORT: optional(integer(1, 65535).default(50051)),
+  RUNNER_LOG_LEVEL: optional(z.enum(LOG_LEVELS).default("info")),
+  RUNNER_MAX_EXECUTIONS: optional(integer(1, 1000).default(4)),
+  RUNNER_LANGUAGES: optional(languages.default([...DEFAULT_LIMITS.languages])),
+  RUNNER_MAX_SOURCE_BYTES: limit(DEFAULT_LIMITS.maxSourceBytes),
+  RUNNER_MAX_TEST_CASES: limit(DEFAULT_LIMITS.maxTestCases),
+  RUNNER_MAX_INPUT_BYTES: limit(DEFAULT_LIMITS.maxInputBytes),
+  RUNNER_MAX_TEST_CASE_TIME_MS: limit(DEFAULT_LIMITS.maxTestCaseTimeMs),
+  RUNNER_MAX_TEST_CASE_MEMORY_BYTES: limit(DEFAULT_LIMITS.maxTestCaseMemoryBytes),
+  RUNNER_MAX_COMPILATION_TIME_MS: limit(DEFAULT_LIMITS.maxCompilationTimeMs),
+  RUNNER_MAX_COMPILATION_MEMORY_BYTES: limit(DEFAULT_LIMITS.maxCompilationMemoryBytes),
+  RUNNER_MAX_OUTPUT_BYTES: limit(DEFAULT_LIMITS.maxOutputBytes),
+  RUNNER_MAX_PARALLEL_TEST_CASES: limit(DEFAULT_LIMITS.maxParallelTestCases),
+  RUNNER_SANDBOX: optional(z.enum(SANDBOX_KINDS).default("isolate")),
+  RUNNER_SANDBOX_SLOTS: optional(integer(1, 1000).default(4)),
+  RUNNER_ISOLATE_PATH: optional(z.string().default("isolate")),
+  RUNNER_ISOLATE_FIRST_BOX_ID: optional(integer(0, 999).default(0)),
+  RUNNER_ISOLATE_BOX_BYTES: optional(integer(MIB, Number.MAX_SAFE_INTEGER).default(256 * MIB)),
+});
 
 export function listenAddress(config: Config): string {
   return `${config.host}:${config.port}`;
 }
 
-/**
- * Largest gRPC message the server accepts: the biggest request the limits allow, plus headroom.
- * Bigger messages fail at the transport layer before they are decoded into memory.
- */
-export function maxReceiveMessageBytes(limits: Limits): number {
-  const testCases = limits.maxTestCases * (limits.maxInputBytes + TEST_CASE_OVERHEAD_BYTES);
-
-  return limits.maxSourceBytes + testCases + MESSAGE_HEADROOM_BYTES;
-}
-
-function parsePositiveInteger(name: string, raw: string): number {
-  const value = Number(raw);
-
-  if (!/^\d+$/.test(raw) || value < 1 || !Number.isSafeInteger(value)) {
-    throw new Error(`${name} must be a positive integer, got "${raw}"`);
-  }
-
-  return value;
-}
-
-function loadLimits(env: Environment): Limits {
-  const limits: Limits = { ...DEFAULT_LIMITS };
-
-  for (const [key, name] of Object.entries(LIMIT_ENV) as [NumericLimit, string][]) {
-    const raw = env[name];
-
-    if (raw) limits[key] = parsePositiveInteger(name, raw);
-  }
-
-  if (env.RUNNER_LANGUAGES) {
-    const languages = env.RUNNER_LANGUAGES.split(",").map((language) => language.trim());
-
-    for (const language of languages) {
-      if (!SUPPORTED_LANGUAGES.includes(language as SupportedLanguage)) {
-        throw new Error(`RUNNER_LANGUAGES contains an unsupported language: "${language}"`);
-      }
-    }
-
-    limits.languages = languages as SupportedLanguage[];
-  }
-
-  return limits;
-}
-
-/** Reads RUNNER_HOST, RUNNER_PORT, RUNNER_LOG_LEVEL, RUNNER_LANGUAGES, RUNNER_MAX_*. Throws on invalid values. */
 export function loadConfig(env: Environment = process.env): Config {
-  const config: Config = { host: "0.0.0.0", port: 50051, logLevel: "info", limits: loadLimits(env) };
+  const parsed = EnvSchema.safeParse(env);
 
-  if (env.RUNNER_HOST) config.host = env.RUNNER_HOST;
+  if (!parsed.success) throw new Error(`invalid configuration:\n${z.prettifyError(parsed.error)}`);
 
-  if (env.RUNNER_PORT) {
-    const port = Number(env.RUNNER_PORT);
+  const vars = parsed.data;
 
-    if (!/^\d+$/.test(env.RUNNER_PORT) || port < 1 || port > 65535) {
-      throw new Error(`RUNNER_PORT must be an integer in 1..65535, got "${env.RUNNER_PORT}"`);
-    }
-
-    config.port = port;
-  }
-
-  if (env.RUNNER_LOG_LEVEL) {
-    const level = env.RUNNER_LOG_LEVEL as LogLevel;
-
-    if (!LOG_LEVELS.includes(level)) {
-      throw new Error(`RUNNER_LOG_LEVEL is not a valid level: "${env.RUNNER_LOG_LEVEL}"`);
-    }
-
-    config.logLevel = level;
-  }
-
-  return config;
+  return {
+    host: vars.RUNNER_HOST,
+    port: vars.RUNNER_PORT,
+    logLevel: vars.RUNNER_LOG_LEVEL,
+    maxExecutions: vars.RUNNER_MAX_EXECUTIONS,
+    limits: {
+      languages: vars.RUNNER_LANGUAGES,
+      maxSourceBytes: vars.RUNNER_MAX_SOURCE_BYTES,
+      maxTestCases: vars.RUNNER_MAX_TEST_CASES,
+      maxInputBytes: vars.RUNNER_MAX_INPUT_BYTES,
+      maxTestCaseTimeMs: vars.RUNNER_MAX_TEST_CASE_TIME_MS,
+      maxTestCaseMemoryBytes: vars.RUNNER_MAX_TEST_CASE_MEMORY_BYTES,
+      maxCompilationTimeMs: vars.RUNNER_MAX_COMPILATION_TIME_MS,
+      maxCompilationMemoryBytes: vars.RUNNER_MAX_COMPILATION_MEMORY_BYTES,
+      maxOutputBytes: vars.RUNNER_MAX_OUTPUT_BYTES,
+      maxParallelTestCases: vars.RUNNER_MAX_PARALLEL_TEST_CASES,
+    },
+    sandbox: {
+      kind: vars.RUNNER_SANDBOX,
+      slots: vars.RUNNER_SANDBOX_SLOTS,
+      isolatePath: vars.RUNNER_ISOLATE_PATH,
+      firstBoxId: vars.RUNNER_ISOLATE_FIRST_BOX_ID,
+      boxBytes: vars.RUNNER_ISOLATE_BOX_BYTES,
+    },
+  };
 }

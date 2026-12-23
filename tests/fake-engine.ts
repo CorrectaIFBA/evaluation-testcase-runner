@@ -1,18 +1,13 @@
-import { EngineError, type EventSink, type ExecutionEngine } from "../src/execution/engine";
-import type { ValidatedRequest } from "../src/execution/request";
+import { EngineError, type EventSink, type ExecutionEngine } from "../src/execution/engine/engine";
+import type { ValidatedRequest } from "../src/execution/model/request";
 import type { CancelExecutionResponse, ExecutionStatusResponse } from "../src/proto";
 
-/**
- * Test double. Execute: "boom" throws an unexpected error; "hang" emits one event and then
- * waits for the abort signal; anything else emits started + completed.
- * Cancel / GetExecutionStatus: "known" exists; anything else is NOT_FOUND.
- */
+// Execute: "boom" throws, "taken" is ALREADY_EXISTS, "hang" emits one event then waits for abort,
+// else started + completed. Cancel / GetExecutionStatus: "known" exists, else not found.
 export class FakeExecutionEngine implements ExecutionEngine {
   readonly received: ValidatedRequest[] = [];
-  /** Resolves when a "hang" execution observes its abort signal. */
   readonly aborted: Promise<void>;
   private resolveAborted!: () => void;
-  /** Resolves when a "hang" execution has emitted its first event. */
   readonly hanging: Promise<void>;
   private resolveHanging!: () => void;
 
@@ -27,6 +22,7 @@ export class FakeExecutionEngine implements ExecutionEngine {
     const id = request.executionId;
 
     if (id === "boom") throw new Error("secret /internal/path detail");
+    if (id === "taken") throw new EngineError("ALREADY_EXISTS", "execution already exists");
 
     const base = { execution_id: id, occurred_at: { seconds: 0, nanos: 0 } };
 
@@ -46,7 +42,7 @@ export class FakeExecutionEngine implements ExecutionEngine {
   }
 
   async cancel(id: string): Promise<CancelExecutionResponse> {
-    if (id !== "known") throw new EngineError("NOT_FOUND", "execution not found");
+    if (id !== "known") return { status: "CANCELLATION_STATUS_NOT_FOUND" };
 
     return { status: "CANCELLATION_STATUS_CANCEL_REQUESTED" };
   }

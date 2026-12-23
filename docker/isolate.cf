@@ -1,0 +1,13 @@
+# Isolate configuration for the Runner image, installed as /usr/local/etc/isolate.
+
+# Box root and all its ancestors must be writable only by root.
+box_root = /var/local/lib/isolate
+lock_root = /run/isolate/locks
+
+# Created by docker/entrypoint.sh. There is no systemd in the container, so no isolate-cg-keeper.
+cg_root = /sys/fs/cgroup/isolate
+
+# Box N runs as uid/gid 60000 + N. Must cover RUNNER_ISOLATE_FIRST_BOX_ID + RUNNER_SANDBOX_SLOTS.
+first_uid = 60000
+first_gid = 60000
+num_boxes = 1000

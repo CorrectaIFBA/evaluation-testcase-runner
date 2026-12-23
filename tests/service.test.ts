@@ -1,10 +1,9 @@
 import * as grpc from "@grpc/grpc-js";
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_LIMITS } from "../src/common/config";
-import type { ExecutionEngine } from "../src/execution/engine";
-import { UnimplementedExecutionEngine } from "../src/execution/unimplemented-engine";
+import { DEFAULT_LIMITS } from "../src/common/limits";
+import { EngineError, type ExecutionEngine } from "../src/execution/engine/engine";
 import { runnerServiceDefinition } from "../src/proto";
-import { createRunnerService } from "../src/services/runner-service";
+import { createRunnerService } from "../src/grpc/service/runner-service";
 import { FakeExecutionEngine } from "./fake-engine";
 
 describe("proto contract", () => {
@@ -23,7 +22,7 @@ describe("proto contract", () => {
   });
 
   test("service implements every RPC in the definition", () => {
-    const handlers = createRunnerService(new UnimplementedExecutionEngine(), DEFAULT_LIMITS);
+    const handlers = createRunnerService(new FakeExecutionEngine(), DEFAULT_LIMITS);
 
     for (const name of Object.keys(runnerServiceDefinition)) {
       expect(typeof handlers[name]).toBe("function");
@@ -31,7 +30,6 @@ describe("proto contract", () => {
   });
 });
 
-/** Invokes a unary handler directly, without a network server. */
 function callUnary(engine: ExecutionEngine, method: "Cancel" | "GetExecutionStatus", executionId: string) {
   const handler = createRunnerService(engine, DEFAULT_LIMITS)[method] as grpc.handleUnaryCall<{ execution_id: string }, unknown>;
 
@@ -43,10 +41,21 @@ function callUnary(engine: ExecutionEngine, method: "Cancel" | "GetExecutionStat
 }
 
 describe("service without transport", () => {
-  test("Cancel on unimplemented engine is UNIMPLEMENTED, not a fake success", async () => {
-    const { error, response } = await callUnary(new UnimplementedExecutionEngine(), "Cancel", "e1");
+  test("engine error on Cancel is mapped to its gRPC status, never a fake success", async () => {
+    const engine: ExecutionEngine = {
+      execute: async () => { },
+      cancel: async () => {
+        throw new EngineError("UNAVAILABLE", "engine unavailable");
+      },
+      getStatus: async () => {
+        throw new Error("unused");
+      },
+    };
 
-    expect(error?.code).toBe(grpc.status.UNIMPLEMENTED);
+    const { error, response } = await callUnary(engine, "Cancel", "e1");
+
+    expect(error?.code).toBe(grpc.status.UNAVAILABLE);
+    expect(error?.details).toBe("engine unavailable");
     expect(response).toBeUndefined();
   });
 
@@ -59,7 +68,7 @@ describe("service without transport", () => {
   test("overlong id is INVALID_ARGUMENT and never reaches the engine", async () => {
     let reached = false;
     const engine: ExecutionEngine = {
-      execute: async () => {},
+      execute: async () => { },
       cancel: async () => {
         reached = true;
 

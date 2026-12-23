@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_LIMITS, listenAddress, loadConfig, maxReceiveMessageBytes } from "../src/common/config";
+import { listenAddress, loadConfig } from "../src/common/config";
+import { DEFAULT_LIMITS } from "../src/common/limits";
+import { maxReceiveMessageBytes } from "../src/grpc/server/message-size";
 
 describe("loadConfig", () => {
   test("defaults", () => {
@@ -7,6 +9,12 @@ describe("loadConfig", () => {
 
     expect(listenAddress(config)).toBe("0.0.0.0:50051");
     expect(config.logLevel).toBe("info");
+    expect(config.maxExecutions).toBe(4);
+  });
+
+  test("RUNNER_MAX_EXECUTIONS overrides and rejects 0", () => {
+    expect(loadConfig({ RUNNER_MAX_EXECUTIONS: "8" }).maxExecutions).toBe(8);
+    expect(() => loadConfig({ RUNNER_MAX_EXECUTIONS: "0" })).toThrow(/RUNNER_MAX_EXECUTIONS/);
   });
 
   test("overrides", () => {
@@ -24,6 +32,12 @@ describe("loadConfig", () => {
 
   test("rejects bad log level", () => {
     expect(() => loadConfig({ RUNNER_LOG_LEVEL: "loud" })).toThrow();
+  });
+
+  test("isolate box size defaults to 256 MiB and rejects less than 1 MiB", () => {
+    expect(loadConfig({}).sandbox.boxBytes).toBe(256 * 1024 * 1024);
+    expect(loadConfig({ RUNNER_ISOLATE_BOX_BYTES: "1048576" }).sandbox.boxBytes).toBe(1048576);
+    expect(() => loadConfig({ RUNNER_ISOLATE_BOX_BYTES: "1048575" })).toThrow(/RUNNER_ISOLATE_BOX_BYTES/);
   });
 });
 
@@ -47,12 +61,12 @@ describe("limits", () => {
   });
 
   test("RUNNER_LANGUAGES may narrow the allowlist but not add to it", () => {
-    expect(loadConfig({ RUNNER_LANGUAGES: "cpp" }).limits.languages).toEqual(["cpp"]);
-    expect(() => loadConfig({ RUNNER_LANGUAGES: "cpp,python" })).toThrow(/python/);
+    expect(loadConfig({ RUNNER_LANGUAGES: "C" }).limits.languages).toEqual(["C"]);
+    expect(() => loadConfig({ RUNNER_LANGUAGES: "C,python" })).toThrow(/RUNNER_LANGUAGES/);
   });
 
   test("message cap covers the largest valid request", () => {
-    const largest = DEFAULT_LIMITS.maxSourceBytes + DEFAULT_LIMITS.maxTestCases * DEFAULT_LIMITS.maxInputBytes;
+    const largest = 2 * DEFAULT_LIMITS.maxSourceBytes + DEFAULT_LIMITS.maxTestCases * DEFAULT_LIMITS.maxInputBytes;
 
     expect(maxReceiveMessageBytes(DEFAULT_LIMITS)).toBeGreaterThan(largest);
   });

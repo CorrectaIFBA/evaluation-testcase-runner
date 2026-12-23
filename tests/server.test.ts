@@ -1,11 +1,11 @@
 import * as grpc from "@grpc/grpc-js";
 import { afterEach, describe, expect, test } from "bun:test";
-import { DEFAULT_LIMITS, maxReceiveMessageBytes, type Limits } from "../src/common/config";
-import type { ExecutionEngine } from "../src/execution/engine";
-import { UnimplementedExecutionEngine } from "../src/execution/unimplemented-engine";
+import { DEFAULT_LIMITS, type Limits } from "../src/common/limits";
+import type { ExecutionEngine } from "../src/execution/engine/engine";
 import { createRunnerClient, type ExecuteRequest, type ReceivedExecutionEvent, type RunnerClient } from "../src/proto";
-import { GrpcServer } from "../src/server/grpc-server";
-import { createRunnerService } from "../src/services/runner-service";
+import { GrpcServer } from "../src/grpc/server/grpc-server";
+import { maxReceiveMessageBytes } from "../src/grpc/server/message-size";
+import { createRunnerService } from "../src/grpc/service/runner-service";
 import { FakeExecutionEngine } from "./fake-engine";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -36,7 +36,8 @@ async function startServer(engine: ExecutionEngine, limits: Limits = DEFAULT_LIM
 
 const validRequest = (id: string): ExecuteRequest => ({
   execution_id: id,
-  language: "cpp",
+  language: "C",
+  harness: "",
   source_code: "int main() {}",
   test_cases: [{ testcase_id: "t1", input: "", time_limit_ms: "1000", memory_limit_bytes: "67108864" }],
   compilation_limits: { time_limit_ms: "5000", memory_limit_bytes: "268435456" },
@@ -44,7 +45,6 @@ const validRequest = (id: string): ExecuteRequest => ({
   max_parallel_test_cases: 0,
 });
 
-/** Collects all events of an Execute call, plus the final gRPC error code (OK when none). */
 function runExecute(client: RunnerClient, request: Partial<ExecuteRequest>) {
   return new Promise<{ events: ReceivedExecutionEvent[]; code: grpc.status; message: string }>((resolve) => {
     const events: ReceivedExecutionEvent[] = [];
@@ -71,7 +71,7 @@ function unary<Res>(
 
 describe("server lifecycle", () => {
   test("starts on ephemeral port and wait() resolves after shutdown", async () => {
-    const { server } = await startServer(new UnimplementedExecutionEngine());
+    const { server } = await startServer(new FakeExecutionEngine());
 
     expect(server.port).toBeGreaterThan(0);
 
@@ -82,7 +82,7 @@ describe("server lifecycle", () => {
   });
 
   test("shutdown is idempotent", async () => {
-    const { server } = await startServer(new UnimplementedExecutionEngine());
+    const { server } = await startServer(new FakeExecutionEngine());
     const first = server.shutdown(100);
 
     expect(server.shutdown(100)).toBe(first);
@@ -132,11 +132,12 @@ describe("Execute", () => {
     expect(result.events).toHaveLength(0);
   });
 
-  test("unimplemented engine returns UNIMPLEMENTED and no events", async () => {
-    const { client } = await startServer(new UnimplementedExecutionEngine());
-    const result = await runExecute(client, validRequest("e1"));
+  test("engine error code maps to the gRPC status, with no events", async () => {
+    const { client } = await startServer(new FakeExecutionEngine());
+    const result = await runExecute(client, validRequest("taken"));
 
-    expect(result.code).toBe(grpc.status.UNIMPLEMENTED);
+    expect(result.code).toBe(grpc.status.ALREADY_EXISTS);
+    expect(result.message).toBe("execution already exists");
     expect(result.events).toHaveLength(0);
   });
 
@@ -158,8 +159,9 @@ describe("Execute", () => {
 
     expect(engine.received[0]).toEqual({
       executionId: "e1",
-      language: "cpp",
+      language: "C",
       sourceCode: "int main() {}",
+      harness: null,
       testCases: [{ id: "t1", input: "", timeLimitMs: 1000, memoryLimitBytes: 67108864 }],
       compilation: { timeLimitMs: 5000, memoryLimitBytes: 268435456 },
       maxOutputBytes: 65536,
@@ -209,7 +211,7 @@ describe("Execute", () => {
       stream.on("error", (error: grpc.ServiceError) => resolve(error.code)),
     );
 
-    stream.on("data", () => {});
+    stream.on("data", () => { });
 
     await engine.hanging;
 
@@ -251,18 +253,13 @@ describe("Cancel and GetExecutionStatus", () => {
     expect(status.response?.status).toBe("EXECUTION_STATUS_RUNNING");
   });
 
-  test("unknown id is NOT_FOUND", async () => {
+  test("unknown id: Cancel answers CANCELLATION_STATUS_NOT_FOUND, GetExecutionStatus is NOT_FOUND", async () => {
     const { client } = await startServer(new FakeExecutionEngine());
+    const cancel = await unary<{ status: string }>(client, "Cancel", { execution_id: "nope" });
 
-    expect((await unary(client, "Cancel", { execution_id: "nope" })).code).toBe(grpc.status.NOT_FOUND);
+    expect(cancel.code).toBe(grpc.status.OK);
+    expect(cancel.response?.status).toBe("CANCELLATION_STATUS_NOT_FOUND");
     expect((await unary(client, "GetExecutionStatus", { execution_id: "nope" })).code).toBe(grpc.status.NOT_FOUND);
-  });
-
-  test("unimplemented engine returns UNIMPLEMENTED, never success", async () => {
-    const { client } = await startServer(new UnimplementedExecutionEngine());
-
-    expect((await unary(client, "Cancel", { execution_id: "e1" })).code).toBe(grpc.status.UNIMPLEMENTED);
-    expect((await unary(client, "GetExecutionStatus", { execution_id: "e1" })).code).toBe(grpc.status.UNIMPLEMENTED);
   });
 
   test("concurrent unary calls are independent", async () => {

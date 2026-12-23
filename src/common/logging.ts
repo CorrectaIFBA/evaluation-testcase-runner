@@ -3,28 +3,40 @@ import type { LogLevel } from "./config";
 
 type Fields = Record<string, unknown>;
 
-function format(event: string, fields?: Fields): string {
-  const parts = [`event=${event}`];
+function stringify(value: unknown): string {
+  if (value instanceof Error) return `${value.name}: ${value.message}`;
+  if (typeof value !== "object" || value === null) return String(value);
 
-  for (const [key, value] of Object.entries(fields ?? {})) {
-    const text = String(value);
+  try {
+    return JSON.stringify(value, (_, v) => (typeof v === "bigint" ? v.toString() : v));
+  } catch {
+    return String(value);
+  }
+}
 
-    parts.push(/[\s"]/.test(text) ? `${key}=${JSON.stringify(text)}` : `${key}=${text}`);
+function quote(value: unknown): string {
+  const text = stringify(value);
+
+  return /[\s"=]/.test(text) ? JSON.stringify(text) : text;
+}
+
+function toFields(details: unknown): Fields {
+  if (details === undefined) return {};
+  if (details instanceof Error) return { error: details };
+  if (typeof details === "object" && details !== null && !Array.isArray(details)) return details as Fields;
+
+  return { details };
+}
+
+function format(event: string, details?: unknown): string {
+  const parts = [`event=${quote(event)}`];
+
+  for (const [key, value] of Object.entries(toFields(details))) {
+    parts.push(`${key}=${quote(value)}`);
   }
 
   return parts.join(" ");
 }
-
-// signale's own levels are info < warn < error, with debug below info.
-const SIGNALE_LEVEL = {
-  trace: "debug",
-  debug: "debug",
-  info: "info",
-  warning: "warn",
-  error: "error",
-  critical: "error",
-  off: "error",
-} as const;
 
 const RANK: Record<LogLevel, number> = {
   trace: 0, debug: 1, info: 2, warning: 3, error: 4, critical: 5, off: 6,
@@ -38,8 +50,8 @@ export function initLogging(level: LogLevel): void {
 }
 
 const emit = (level: LogLevel, write: (msg: string) => void) =>
-  (event: string, fields?: Fields) => {
-    if (RANK[level] >= threshold) write(format(event, fields));
+  (event: string, details?: Fields | unknown) => {
+    if (RANK[level] >= threshold) write(format(event, details));
   };
 
 export const log = {

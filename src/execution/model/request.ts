@@ -1,6 +1,5 @@
-import type { SupportedLanguage } from "../common/config";
+import type { SupportedLanguage } from "../../common";
 
-/** A test case that passed validation. All numbers are within the Runner's limits. */
 export interface ValidatedTestCase {
   id: string;
   input: string;
@@ -8,17 +7,14 @@ export interface ValidatedTestCase {
   memoryLimitBytes: number;
 }
 
-/**
- * An ExecuteRequest that passed validation and normalization. Engines only accept this type,
- * so unvalidated wire input can never reach them.
- */
 export interface ValidatedRequest {
   executionId: string;
   language: SupportedLanguage;
   sourceCode: string;
+  /** C translation unit linked with sourceCode (usually holds main), or null when the source is a full program. */
+  harness: string | null;
   testCases: ValidatedTestCase[];
   compilation: { timeLimitMs: number; memoryLimitBytes: number };
   maxOutputBytes: number;
-  /** Already clamped to the Runner's cap; at least 1. */
   maxParallelTestCases: number;
 }
