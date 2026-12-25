@@ -10,6 +10,7 @@ export type ValidationResult = { ok: true; request: ValidatedRequest } | { ok: f
 
 type CompilationLimits = NonNullable<ExecuteRequest["compilation_limits"]>;
 
+/** Valida os limites de compilação, que são obrigatórios. */
 function parseCompilation(compilation: CompilationLimits | null, limits: Limits): ValidatedRequest["compilation"] {
   if (!compilation) fail("compilation_limits is required");
 
@@ -23,6 +24,7 @@ function parseCompilation(compilation: CompilationLimits | null, limits: Limits)
   };
 }
 
+/** Valida o código-fonte, que não pode ser vazio. */
 function parseSourceCode(sourceCode: string, limits: Limits): string {
   if (!sourceCode) fail("source_code must not be empty");
 
@@ -31,6 +33,7 @@ function parseSourceCode(sourceCode: string, limits: Limits): string {
   return sourceCode;
 }
 
+/** Valida o harness opcional; vazio equivale a `null`. */
 function parseHarness(harness: string, limits: Limits): string | null {
   if (!harness) return null;
 
@@ -39,6 +42,7 @@ function parseHarness(harness: string, limits: Limits): string | null {
   return harness;
 }
 
+/** Valida todos os campos e monta a requisição do motor; lança `ValidationFailure` no primeiro erro. */
 function parseRequest(request: ExecuteRequest, limits: Limits): ValidatedRequest {
   const idError = validateExecutionId(request.execution_id);
 
@@ -56,6 +60,7 @@ function parseRequest(request: ExecuteRequest, limits: Limits): ValidatedRequest
   };
 }
 
+/** Valida a requisição contra os limites do Runner e retorna a versão validada ou a mensagem de erro. */
 export function validateExecuteRequest(request: ExecuteRequest, limits: Limits): ValidationResult {
   try {
     return { ok: true, request: parseRequest(request, limits) };

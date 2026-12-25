@@ -3,6 +3,7 @@ import { IsolateSandbox } from "./isolate/isolate-sandbox";
 import { LocalSandbox } from "./local/local-sandbox";
 import type { Sandbox } from "./sandbox";
 
+/** Cria o sandbox configurado; lança erro se o isolate não estiver instalado. */
 export function createSandbox(config: SandboxConfig): Sandbox {
   if (config.kind === "local") {
     log.warn("sandbox_unisolated", { sandbox: "local", slots: config.slots });

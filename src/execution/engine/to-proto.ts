@@ -1,6 +1,7 @@
 import type { StoredExecution, TestCaseExecutionResult } from "../model/stored-execution";
 import type { ExecutionStatusResponse } from "../../proto";
 
+/** Converte o resultado de um caso de teste para o formato do proto. */
 export function toProtoResult(result: TestCaseExecutionResult) {
   return {
     ...result,
@@ -8,6 +9,7 @@ export function toProtoResult(result: TestCaseExecutionResult) {
   };
 }
 
+/** Monta a resposta de status; `cancelling` indica um cancelamento pedido e ainda não concluído. */
 export function toStatusResponse(execution: StoredExecution, cancelling: boolean): ExecutionStatusResponse {
   return {
     execution_id: execution.execution_id,

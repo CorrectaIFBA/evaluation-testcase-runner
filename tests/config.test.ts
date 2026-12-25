@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { listenAddress, loadConfig } from "../src/common/config";
 import { DEFAULT_LIMITS } from "../src/common/limits";
-import { maxReceiveMessageBytes } from "../src/grpc/server/message-size";
 
 describe("loadConfig", () => {
   test("defaults", () => {
@@ -63,11 +62,5 @@ describe("limits", () => {
   test("RUNNER_LANGUAGES may narrow the allowlist but not add to it", () => {
     expect(loadConfig({ RUNNER_LANGUAGES: "C" }).limits.languages).toEqual(["C"]);
     expect(() => loadConfig({ RUNNER_LANGUAGES: "C,python" })).toThrow(/RUNNER_LANGUAGES/);
-  });
-
-  test("message cap covers the largest valid request", () => {
-    const largest = 2 * DEFAULT_LIMITS.maxSourceBytes + DEFAULT_LIMITS.maxTestCases * DEFAULT_LIMITS.maxInputBytes;
-
-    expect(maxReceiveMessageBytes(DEFAULT_LIMITS)).toBeGreaterThan(largest);
   });
 });

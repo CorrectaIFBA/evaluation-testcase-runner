@@ -1,5 +1,6 @@
 import * as grpc from "@grpc/grpc-js";
 
+/** Abre a porta sem criptografia e retorna o número dela. */
 export function bindInsecure(server: grpc.Server, address: string): Promise<number> {
   return new Promise((resolve, reject) => {
     server.bindAsync(address, grpc.ServerCredentials.createInsecure(), (error, port) => {
@@ -10,6 +11,7 @@ export function bindInsecure(server: grpc.Server, address: string): Promise<numb
   });
 }
 
+/** Para de aceitar chamadas e aguarda as atuais; retorna `false` se não terminarem em `graceMs`. */
 export async function drainWithin(server: grpc.Server, graceMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
 

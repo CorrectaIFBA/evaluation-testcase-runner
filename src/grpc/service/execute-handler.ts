@@ -1,20 +1,19 @@
-import type * as grpc from "@grpc/grpc-js";
 import { type Limits, log } from "../../common";
 import type { ExecutionEngine } from "../../execution";
-import type { ExecuteRequest, ExecutionEvent, RunnerHandlers } from "../../proto";
-import { createEventSink } from "./event-sink";
+import type { RunnerHandlers } from "../../proto";
+import { createEventSink, type ExecuteCall } from "./event-sink";
 import { invalidArgument, logFailure, toFailure, type RpcFailure } from "./rpc-failure";
 import { validateExecuteRequest } from "../validation/execute-request";
 
-type ExecuteCall = grpc.ServerWritableStream<ExecuteRequest, ExecutionEvent>;
-
 const RPC = "Execute";
 
+/** Registra a falha no log e encerra a chamada com ela. */
 function failCall(call: ExecuteCall, id: string, failure: RpcFailure): void {
   logFailure(RPC, id, failure);
   call.emit("error", failure);
 }
 
+/** Retorna um sinal abortado quando o cliente cancela a chamada ou se desconecta. */
 function abortOnCancel(call: ExecuteCall): AbortSignal {
   const abort = new AbortController();
 
@@ -25,6 +24,7 @@ function abortOnCancel(call: ExecuteCall): AbortSignal {
   return abort.signal;
 }
 
+/** Cria o handler da RPC Execute: valida a requisição, executa e transmite os eventos. */
 export function createExecuteHandler(engine: ExecutionEngine, limits: Limits): RunnerHandlers["Execute"] {
   return async (call) => {
     const id = call.request.execution_id;

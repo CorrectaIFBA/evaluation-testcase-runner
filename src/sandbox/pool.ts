@@ -1,11 +1,14 @@
+/** Conjunto fixo de recursos, cada um usado por uma tarefa de cada vez. */
 export class Pool<T> {
   private readonly free: T[];
   private readonly waiters: Array<(item: T) => void> = [];
 
+  /** Cria o conjunto com todos os itens livres. */
   constructor(items: Iterable<T>) {
     this.free = [...items];
   }
 
+  /** Executa `task` com um item livre e o devolve ao final. Espera na fila se todos estiverem em uso. */
   async use<R>(signal: AbortSignal, task: (item: T) => Promise<R>): Promise<R> {
     const item = await this.acquire(signal);
 
@@ -16,6 +19,7 @@ export class Pool<T> {
     }
   }
 
+  /** Obtém um item livre ou entra na fila; sai dela, com erro, se `signal` for abortado. */
   private acquire(signal: AbortSignal): Promise<T> {
     signal.throwIfAborted();
 
@@ -39,6 +43,7 @@ export class Pool<T> {
     });
   }
 
+  /** Entrega o item ao primeiro da fila ou, se ela estiver vazia, o marca como livre. */
   private release(item: T): void {
     const waiter = this.waiters.shift();
 

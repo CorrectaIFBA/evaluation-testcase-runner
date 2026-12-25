@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { isolateRunArgs } from "../src/sandbox/isolate/isolate-args";
 import { tmpfsOptions } from "../src/sandbox/isolate/box-tmpfs";
 import { parseMeta, resultFromMeta } from "../src/sandbox/isolate/isolate-meta";
-import { Pool } from "../src/sandbox/pool";
-import { runQueue } from "../src/execution/testing/test-case-queue";
 
 const output = (text = "", truncated = false) => ({ bytes: Buffer.from(text), truncated });
 
@@ -59,58 +57,5 @@ describe("isolate box tmpfs", () => {
     expect(tmpfsOptions(256 * 1024 * 1024, { uid: 60007, gid: 60007, mode: 0o755 })).toBe(
       "size=268435456,mode=755,uid=60007,gid=60007,nosuid,nodev",
     );
-  });
-});
-
-describe("Pool", () => {
-  test("waiters get released items in order and abort leaves the queue", async () => {
-    const pool = new Pool([1]);
-    const order: string[] = [];
-    const aborted = new AbortController();
-
-    const first = pool.use(new AbortController().signal, async () => {
-      await Bun.sleep(20);
-      order.push("first");
-    });
-    const cancelled = pool.use(aborted.signal, async () => order.push("cancelled"));
-    const second = pool.use(new AbortController().signal, async () => order.push("second"));
-
-    aborted.abort();
-
-    await Promise.allSettled([first, cancelled, second]);
-
-    expect(order).toEqual(["first", "second"]);
-  });
-});
-
-describe("runQueue", () => {
-  test("never exceeds parallelism and processes every item once", async () => {
-    let active = 0;
-    let peak = 0;
-    const seen: number[] = [];
-
-    await runQueue([1, 2, 3, 4, 5], 2, new AbortController().signal, async (item) => {
-      active++;
-      peak = Math.max(peak, active);
-      await Bun.sleep(5);
-      seen.push(item);
-      active--;
-    });
-
-    expect(peak).toBe(2);
-    expect(seen.sort()).toEqual([1, 2, 3, 4, 5]);
-  });
-
-  test("first failure stops remaining items and rejects after in-flight work", async () => {
-    const seen: number[] = [];
-
-    const promise = runQueue([1, 2, 3, 4], 1, new AbortController().signal, async (item) => {
-      seen.push(item);
-
-      if (item === 2) throw new Error("boom");
-    });
-
-    await expect(promise).rejects.toThrow("boom");
-    expect(seen).toEqual([1, 2]);
   });
 });

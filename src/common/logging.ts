@@ -1,63 +1,34 @@
 import Signale from "signale";
 import type { LogLevel } from "./config";
-
-type Fields = Record<string, unknown>;
-
-function stringify(value: unknown): string {
-  if (value instanceof Error) return `${value.name}: ${value.message}`;
-  if (typeof value !== "object" || value === null) return String(value);
-
-  try {
-    return JSON.stringify(value, (_, v) => (typeof v === "bigint" ? v.toString() : v));
-  } catch {
-    return String(value);
-  }
-}
-
-function quote(value: unknown): string {
-  const text = stringify(value);
-
-  return /[\s"=]/.test(text) ? JSON.stringify(text) : text;
-}
-
-function toFields(details: unknown): Fields {
-  if (details === undefined) return {};
-  if (details instanceof Error) return { error: details };
-  if (typeof details === "object" && details !== null && !Array.isArray(details)) return details as Fields;
-
-  return { details };
-}
-
-function format(event: string, details?: unknown): string {
-  const parts = [`event=${quote(event)}`];
-
-  for (const [key, value] of Object.entries(toFields(details))) {
-    parts.push(`${key}=${quote(value)}`);
-  }
-
-  return parts.join(" ");
-}
+import { formatLogLine } from "./log-format";
 
 const RANK: Record<LogLevel, number> = {
   trace: 0, debug: 1, info: 2, warning: 3, error: 4, critical: 5, off: 6,
 };
 
 let threshold = RANK.info;
-let logger = new Signale.Signale({ scope: "runner", logLevel: "info" }); // signale: show all
+const logger = new Signale.Signale({ scope: "runner", logLevel: "info" }); // "info" no signale mostra tudo; quem filtra é `threshold`
 
+/** Define o nível mínimo das mensagens emitidas. */
 export function initLogging(level: LogLevel): void {
   threshold = RANK[level];
 }
 
+/** Cria a função de log de um nível; ela descarta mensagens abaixo do mínimo. */
 const emit = (level: LogLevel, write: (msg: string) => void) =>
-  (event: string, details?: Fields | unknown) => {
-    if (RANK[level] >= threshold) write(format(event, details));
+  (event: string, details?: unknown) => {
+    if (RANK[level] >= threshold) write(formatLogLine(event, details));
   };
 
 export const log = {
+  /** Registra um evento de depuração. */
   debug: emit("debug", (m) => logger.debug(m)),
+  /** Registra um evento informativo. */
   info: emit("info", (m) => logger.info(m)),
+  /** Registra um aviso. */
   warn: emit("warning", (m) => logger.warn(m)),
+  /** Registra um erro. */
   error: emit("error", (m) => logger.error(m)),
+  /** Registra uma falha que encerra o processo. */
   fatal: emit("critical", (m) => logger.fatal(m)),
 };

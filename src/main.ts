@@ -1,16 +1,20 @@
-import { initLogging, listenAddress, loadConfig, log } from "./common";
-import { SandboxedExecutionEngine } from "./execution";
+import { errorMessage, initLogging, listenAddress, loadConfig, log } from "./common";
+import { InMemoryExecutionRepository, SandboxedExecutionEngine } from "./execution";
 import { createSandbox } from "./sandbox";
 import { createRunnerService, GrpcServer, maxReceiveMessageBytes } from "./grpc";
+import { shutdownOnSignal } from "./shutdown";
 
-const SHUTDOWN_GRACE_MS = 10_000;
-
+/** Monta as dependências, inicia o servidor e aguarda seu encerramento. */
 async function main(): Promise<void> {
   const config = loadConfig();
 
   initLogging(config.logLevel);
 
-  const engine = new SandboxedExecutionEngine(createSandbox(config.sandbox), undefined, config.maxExecutions);
+  const engine = new SandboxedExecutionEngine(
+    createSandbox(config.sandbox),
+    new InMemoryExecutionRepository(),
+    config.maxExecutions,
+  );
   const service = createRunnerService(engine, config.limits);
   const server = new GrpcServer(listenAddress(config), service, {
     maxReceiveMessageBytes: maxReceiveMessageBytes(config.limits),
@@ -18,28 +22,13 @@ async function main(): Promise<void> {
 
   await server.start();
 
-  let shuttingDown = false;
-
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, () => {
-      if (shuttingDown) {
-        log.warn("forced_exit", { signal });
-        process.exit(130);
-      }
-
-      shuttingDown = true;
-
-      log.info("signal_received", { signal });
-
-      void server.shutdown(SHUTDOWN_GRACE_MS);
-    });
-  }
+  shutdownOnSignal(server);
 
   await server.wait();
 }
 
 main().catch((error: unknown) => {
-  log.fatal("fatal", { error: error instanceof Error ? error.message : String(error) });
+  log.fatal("fatal", { error: errorMessage(error) });
 
   process.exit(1);
 });

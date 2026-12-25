@@ -1,14 +1,19 @@
+import { KIB } from "../../common";
 import type { SandboxRun } from "../sandbox";
 
 export const STDIN_FILE = ".stdin";
 export const STDOUT_FILE = ".stdout";
 export const STDERR_FILE = ".stderr";
 
+/** Converte milissegundos em segundos, no formato do isolate. */
 const seconds = (ms: number) => String(ms / 1000);
-const kib = (bytes: number) => String(Math.ceil(bytes / 1024));
+/** Converte bytes em KiB, arredondando para cima. */
+const kib = (bytes: number) => String(Math.ceil(bytes / KIB));
 
+/** Argumentos que selecionam a caixa, comuns a todos os comandos do isolate. */
 export const boxArgs = (box: number) => ["--cg", `--box-id=${box}`];
 
+/** Traduz a execução e seus limites em argumentos de `isolate --run`. */
 export function isolateRunArgs(box: number, metaPath: string, run: SandboxRun): string[] {
   const { limits } = run;
 

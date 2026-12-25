@@ -1,3 +1,5 @@
+import { KIB, MIB } from "./units";
+
 export const SUPPORTED_LANGUAGES = ["C"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 
@@ -13,9 +15,6 @@ export interface Limits {
   maxOutputBytes: number;
   maxParallelTestCases: number;
 }
-
-const KIB = 1024;
-const MIB = 1024 * KIB;
 
 export const DEFAULT_LIMITS: Limits = {
   languages: SUPPORTED_LANGUAGES,

@@ -11,7 +11,7 @@ export interface ValidatedRequest {
   executionId: string;
   language: SupportedLanguage;
   sourceCode: string;
-  /** C translation unit linked with sourceCode (usually holds main), or null when the source is a full program. */
+  /** Unidade de tradução C ligada a sourceCode (em geral contém main), ou null se o código for um programa completo. */
   harness: string | null;
   testCases: ValidatedTestCase[];
   compilation: { timeLimitMs: number; memoryLimitBytes: number };

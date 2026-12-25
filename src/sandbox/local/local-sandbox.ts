@@ -1,33 +1,43 @@
-import { constants } from "node:os";
+import { KIB } from "../../common";
 import { Pool } from "../pool";
+import { resultFromProcess } from "./process-result";
 import { readCapped } from "./read-capped";
-import type { Sandbox, SandboxResult, SandboxRun, Termination } from "../sandbox";
+import type { Sandbox, SandboxLimits, SandboxResult, SandboxRun } from "../sandbox";
 
 const BLOCK_BYTES = 512;
 
+/** Mata o grupo de processos inteiro; ignora o erro se ele já terminou. */
 function killGroup(pid: number): void {
   try {
     process.kill(-pid, "SIGKILL");
   } catch { }
 }
 
+/** Envolve o comando em um shell que aplica os limites de memória e de tamanho de arquivo. */
+function withUlimits(command: string[], limits: SandboxLimits): string[] {
+  const memoryKib = Math.ceil(limits.memoryLimitBytes / KIB);
+  const fileBlocks = Math.ceil(limits.maxFileBytes / BLOCK_BYTES);
+
+  return ["sh", "-c", `ulimit -v ${memoryKib} && ulimit -f ${fileBlocks} && exec "$@"`, "sh", ...command];
+}
+
+/** Sandbox de desenvolvimento, sem isolamento. Nunca use com código não confiável. */
 export class LocalSandbox implements Sandbox {
   private readonly slots: Pool<number>;
 
+  /** Define quantos comandos podem rodar ao mesmo tempo. */
   constructor(concurrency: number) {
     this.slots = new Pool(Array.from({ length: concurrency }, (_, slot) => slot));
   }
 
+  /** Executa o comando quando houver uma vaga livre. */
   run(run: SandboxRun): Promise<SandboxResult> {
     return this.slots.use(run.signal, () => this.spawn(run));
   }
 
+  /** Executa o comando e mata seu grupo de processos ao exceder o tempo ou a saída, ou se for cancelado. */
   private async spawn({ command, workDir, stdin, limits, signal }: SandboxRun): Promise<SandboxResult> {
-    const memoryKib = Math.ceil(limits.memoryLimitBytes / 1024);
-    const fileBlocks = Math.ceil(limits.maxFileBytes / BLOCK_BYTES);
-    const script = `ulimit -v ${memoryKib} && ulimit -f ${fileBlocks} && exec "$@"`;
-
-    const child = Bun.spawn(["sh", "-c", script, "sh", ...command], {
+    const child = Bun.spawn(withUlimits(command, limits), {
       cwd: workDir,
       env: { PATH: process.env.PATH, LC_ALL: "C" },
       stdin: Buffer.from(stdin),
@@ -51,25 +61,7 @@ export class LocalSandbox implements Sandbox {
 
       signal.throwIfAborted();
 
-      const usage = child.resourceUsage();
-      const signalName = child.signalCode as NodeJS.Signals | null;
-      const signalNumber = signalName ? constants.signals[signalName] : undefined;
-
-      let termination: Termination = "normal";
-
-      if (timeout.aborted) termination = "time_limit";
-      else if (stdout.truncated || stderr.truncated || signalName === "SIGXFSZ") termination = "output_limit";
-      else if (signalName) termination = "signaled";
-
-      return {
-        termination,
-        exitCode: child.exitCode ?? undefined,
-        signal: signalNumber,
-        stdout: stdout.bytes,
-        stderr: stderr.bytes,
-        timeMs: Math.round(Number(usage?.cpuTime.total ?? 0n) / 1000),
-        memoryBytes: (usage?.maxRSS ?? 0) * 1024,
-      };
+      return resultFromProcess(child, timeout.aborted, stdout, stderr);
     } finally {
       stop.removeEventListener("abort", kill);
       kill();

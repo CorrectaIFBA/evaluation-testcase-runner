@@ -2,8 +2,8 @@ import { EngineError, type EventSink, type ExecutionEngine } from "../src/execut
 import type { ValidatedRequest } from "../src/execution/model/request";
 import type { CancelExecutionResponse, ExecutionStatusResponse } from "../src/proto";
 
-// Execute: "boom" throws, "taken" is ALREADY_EXISTS, "hang" emits one event then waits for abort,
-// else started + completed. Cancel / GetExecutionStatus: "known" exists, else not found.
+// Execute: "boom" lança erro, "taken" é ALREADY_EXISTS, "hang" envia um evento e espera o aborto;
+// os demais enviam started + completed. Cancel / GetExecutionStatus: só "known" existe.
 export class FakeExecutionEngine implements ExecutionEngine {
   readonly received: ValidatedRequest[] = [];
   readonly aborted: Promise<void>;
@@ -11,11 +11,13 @@ export class FakeExecutionEngine implements ExecutionEngine {
   readonly hanging: Promise<void>;
   private resolveHanging!: () => void;
 
+  /** Prepara as promessas que os testes aguardam. */
   constructor() {
     this.aborted = new Promise((resolve) => (this.resolveAborted = resolve));
     this.hanging = new Promise((resolve) => (this.resolveHanging = resolve));
   }
 
+  /** Simula a execução conforme o id da requisição. */
   async execute(request: ValidatedRequest, sink: EventSink, signal: AbortSignal): Promise<void> {
     this.received.push(request);
 
@@ -41,12 +43,14 @@ export class FakeExecutionEngine implements ExecutionEngine {
     await sink({ ...base, sequence_number: 2, execution_completed: {} });
   }
 
+  /** Só reconhece o id "known". */
   async cancel(id: string): Promise<CancelExecutionResponse> {
     if (id !== "known") return { status: "CANCELLATION_STATUS_NOT_FOUND" };
 
     return { status: "CANCELLATION_STATUS_CANCEL_REQUESTED" };
   }
 
+  /** Só reconhece o id "known"; os demais lançam NOT_FOUND. */
   async getStatus(id: string): Promise<ExecutionStatusResponse> {
     if (id !== "known") throw new EngineError("NOT_FOUND", "execution not found");
 

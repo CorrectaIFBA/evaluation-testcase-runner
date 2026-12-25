@@ -11,6 +11,7 @@ const REASONS: Record<Termination, TestCaseTerminationReason> = {
   signaled: "SIGNAL_TERMINATED",
 };
 
+/** Executa o binário compilado no sandbox com a entrada e os limites do caso de teste. */
 export async function runTestCase(
   sandbox: Sandbox,
   workDir: string,

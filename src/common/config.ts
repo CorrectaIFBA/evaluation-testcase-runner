@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { DEFAULT_LIMITS, SUPPORTED_LANGUAGES, type Limits } from "./limits";
+import { MIB } from "./units";
 
 export const LOG_LEVELS = ["trace", "debug", "info", "warning", "error", "critical", "off"] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
-
-const MIB = 1024 * 1024;
 
 export const SANDBOX_KINDS = ["isolate", "local"] as const;
 
@@ -20,7 +19,7 @@ export interface Config {
   host: string;
   port: number;
   logLevel: LogLevel;
-  /** Executions running at once; one more is refused with RESOURCE_EXHAUSTED instead of waiting. */
+  /** Execuções simultâneas; a excedente é recusada com RESOURCE_EXHAUSTED em vez de esperar. */
   maxExecutions: number;
   limits: Limits;
   sandbox: SandboxConfig;
@@ -28,11 +27,14 @@ export interface Config {
 
 export type Environment = Record<string, string | undefined>;
 
+/** Trata a variável vazia como ausente, para que o valor padrão se aplique. */
 const optional = <T extends z.ZodType>(schema: T) => z.preprocess((value) => (value === "" ? undefined : value), schema);
 
+/** Aceita um inteiro decimal entre `min` e `max`. */
 const integer = (min: number, max: number) =>
   z.string().regex(/^\d+$/, "must be a decimal integer").transform(Number).pipe(z.number().min(min).max(max));
 
+/** Aceita um limite inteiro positivo, com `fallback` como padrão. */
 const limit = (fallback: number) => optional(integer(1, Number.MAX_SAFE_INTEGER).default(fallback));
 
 const languages = z
@@ -62,10 +64,12 @@ const EnvSchema = z.object({
   RUNNER_ISOLATE_BOX_BYTES: optional(integer(MIB, Number.MAX_SAFE_INTEGER).default(256 * MIB)),
 });
 
+/** Retorna o endereço de escuta no formato `host:porta`. */
 export function listenAddress(config: Config): string {
   return `${config.host}:${config.port}`;
 }
 
+/** Lê e valida a configuração do ambiente; lança erro listando as variáveis inválidas. */
 export function loadConfig(env: Environment = process.env): Config {
   const parsed = EnvSchema.safeParse(env);
 

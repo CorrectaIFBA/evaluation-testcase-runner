@@ -1,3 +1,7 @@
+/**
+ * Processa os itens em ordem, com até `parallelism` ao mesmo tempo.
+ * A primeira falha, ou o aborto de `signal`, interrompe os demais; o erro só é lançado depois que todos pararem.
+ */
 export async function runQueue<T>(
   items: readonly T[],
   parallelism: number,

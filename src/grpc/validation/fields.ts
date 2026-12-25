@@ -1,6 +1,7 @@
 import type { Limits, SupportedLanguage } from "../../common";
 import { fail } from "./failure";
 
+/** Converte um limite em número; falha se não for um inteiro entre 1 e `max`. */
 export function parseLimit(field: string, raw: string | number, max: number): number {
   const text = String(raw);
 
@@ -14,10 +15,12 @@ export function parseLimit(field: string, raw: string | number, max: number): nu
   return Number(value);
 }
 
+/** Falha se o texto ocupar mais de `max` bytes em UTF-8. */
 export function checkMaxBytes(field: string, text: string, max: number): void {
   if (Buffer.byteLength(text, "utf8") > max) fail(`${field} must be at most ${max} bytes`);
 }
 
+/** Retorna a linguagem, se for permitida; caso contrário, falha. */
 export function parseLanguage(language: string, limits: Limits): SupportedLanguage {
   if (!language) fail("language must not be empty");
 
@@ -28,6 +31,7 @@ export function parseLanguage(language: string, limits: Limits): SupportedLangua
   return allowed;
 }
 
+/** Ajusta o paralelismo pedido ao intervalo permitido, sem rejeitar a requisição. */
 export function clampParallelism(requested: number, limits: Limits): number {
   return Math.min(Math.max(requested, 1), limits.maxParallelTestCases);
 }

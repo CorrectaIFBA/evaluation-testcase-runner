@@ -28,6 +28,11 @@ export interface SandboxResult {
   memoryBytes: number;
 }
 
+/** Executa comandos sob limites de recursos. */
 export interface Sandbox {
+  /**
+   * Executa um comando e descreve como terminou.
+   * Exceder um limite é um resultado; só lança erro se o sandbox falhar ou `signal` for abortado.
+   */
   run(run: SandboxRun): Promise<SandboxResult>;
 }

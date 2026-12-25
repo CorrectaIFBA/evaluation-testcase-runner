@@ -4,6 +4,7 @@ import type { RunnerHandlers } from "../../proto";
 import { createExecuteHandler } from "./execute-handler";
 import { createUnaryHandler } from "./unary-handler";
 
+/** Associa cada RPC do Runner ao método correspondente do motor. */
 export function createRunnerService(engine: ExecutionEngine, limits: Limits): RunnerHandlers {
   return {
     Execute: createExecuteHandler(engine, limits),

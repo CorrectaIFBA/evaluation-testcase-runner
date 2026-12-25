@@ -7,6 +7,7 @@ import { validateTestCaseId } from "./identifiers";
 
 type TestCase = ExecuteRequest["test_cases"][number];
 
+/** Valida um caso de teste; `field` identifica sua posição nas mensagens de erro. */
 function parseTestCase(testCase: TestCase, field: string, limits: Limits): ValidatedTestCase {
   const idError = validateTestCaseId(field, testCase.testcase_id);
 
@@ -22,6 +23,7 @@ function parseTestCase(testCase: TestCase, field: string, limits: Limits): Valid
   };
 }
 
+/** Valida a lista de casos de teste: quantidade, conteúdo e ids únicos. */
 export function parseTestCases(testCases: TestCase[], limits: Limits): ValidatedTestCase[] {
   if (testCases.length === 0) fail("at least one test case is required");
   if (testCases.length > limits.maxTestCases) fail(`at most ${limits.maxTestCases} test cases are allowed`);

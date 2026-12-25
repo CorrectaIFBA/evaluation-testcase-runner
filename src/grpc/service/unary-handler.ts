@@ -3,6 +3,7 @@ import { log } from "../../common";
 import { invalidArgument, logFailure, toFailure, type RpcFailure } from "./rpc-failure";
 import { validateExecutionId } from "../validation/identifiers";
 
+/** Cria o handler de uma RPC unária que recebe só o id da execução: valida, chama `handler` e responde. */
 export function createUnaryHandler<Req extends { execution_id: string }, Res>(
   rpc: string,
   handler: (executionId: string) => Promise<Res>,

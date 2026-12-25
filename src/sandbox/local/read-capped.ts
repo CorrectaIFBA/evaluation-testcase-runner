@@ -1,13 +1,14 @@
-export interface CappedOutput {
-  bytes: Uint8Array;
-  truncated: boolean;
-}
+import type { CapturedOutput } from "../captured-output";
 
+/**
+ * Lê o stream até o fim, guardando no máximo `maxBytes`.
+ * `onOverflow` é chamado uma vez, quando o limite é ultrapassado.
+ */
 export async function readCapped(
   stream: ReadableStream<Uint8Array>,
   maxBytes: number,
   onOverflow?: () => void,
-): Promise<CappedOutput> {
+): Promise<CapturedOutput> {
   const chunks: Uint8Array[] = [];
   let total = 0;
 
