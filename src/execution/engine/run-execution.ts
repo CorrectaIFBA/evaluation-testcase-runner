@@ -35,7 +35,7 @@ export async function runExecution({ request, sandbox, progress, workDir, signal
   await runQueue(request.testCases, request.maxParallelTestCases, signal, async (testCase, stop) => {
     await progress.testCaseStarted(testCase.id);
 
-    const result = await runTestCase(sandbox, workDir, testCase, request.maxOutputBytes, stop);
+    const result = await runTestCase(sandbox, workDir, request.executionId, testCase, request.maxOutputBytes, stop);
 
     await progress.testCaseCompleted(testCase.id, result);
   });

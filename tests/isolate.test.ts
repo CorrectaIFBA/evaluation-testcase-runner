@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isolateRunArgs } from "../src/sandbox/isolate/isolate-args";
 import { tmpfsOptions } from "../src/sandbox/isolate/box-tmpfs";
+import { parseAuditReport } from "../src/sandbox/isolate/isolate-audit";
 import { parseMeta, resultFromMeta } from "../src/sandbox/isolate/isolate-meta";
 
 const output = (text = "", truncated = false) => ({ bytes: Buffer.from(text), truncated });
@@ -49,6 +50,28 @@ describe("isolate arguments", () => {
     expect(args).toContain("--fsize=2");
     expect(args).toContain("--processes=1");
     expect(args.slice(-3)).toEqual(["--run", "--", "./program"]);
+  });
+});
+
+describe("isolate audit report", () => {
+  const attempt = { kind: "network", syscall: "connect", target: "203.0.113.10:443", reason: "no network", count: 2 } as const;
+  const report = (fields: object) => JSON.stringify({ attached: true, exec_error: 0, unlisted: 0, attempts: [], ...fields });
+
+  test("returns the attempts of a program that started", () => {
+    expect(parseAuditReport(report({ attempts: [attempt] }))).toEqual({ started: true, execError: 0, blocked: [attempt] });
+  });
+
+  test("tells a program that never started, with the errno of exec", () => {
+    expect(parseAuditReport(report({ attached: false, exec_error: 11 }))).toEqual({ started: false, execError: 11, blocked: [] });
+  });
+
+  test("keeps the count of attempts that did not fit in the list", () => {
+    expect(parseAuditReport(report({ attempts: [attempt], unlisted: 5 })).blocked).toEqual([attempt, { kind: "other", syscall: "", target: "", reason: "too many distinct attempts", count: 5 }]);
+  });
+
+  test("rejects a broken report", () => {
+    expect(() => parseAuditReport("")).toThrow();
+    expect(() => parseAuditReport(report({ attempts: [{ ...attempt, kind: "unknown" }] }))).toThrow();
   });
 });
 

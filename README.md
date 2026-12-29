@@ -24,8 +24,9 @@ src/execution/               Execution engine
   testing/                   Test case runs, parallel queue
   repository/                Execution state storage (in memory)
 src/sandbox/                 Runs one command under limits
-  isolate/                   isolate boxes, per-box tmpfs, meta parsing
+  isolate/                   isolate boxes, per-box tmpfs, meta parsing, audit supervisor
   local/                     Unisolated development sandbox
+audit/runner-audit.c         Reports what a sandboxed program was refused (seccomp user notification)
 tests/                       bun:test suites (unit + in-process gRPC integration)
 ```
 
@@ -120,11 +121,48 @@ Within one execution, test cases run up to `max_parallel_test_cases` at a time.
 | `RUNNER_SANDBOX`              | `isolate` | `isolate`, or `local` for development (no isolation)      |
 | `RUNNER_SANDBOX_SLOTS`        | `4`       | Concurrent sandboxed runs (isolate boxes)                 |
 | `RUNNER_ISOLATE_PATH`         | `isolate` | isolate binary                                            |
+| `RUNNER_AUDIT_PATH`           | `runner-audit` | Helper that reports blocked attempts, built from `audit/` |
 | `RUNNER_ISOLATE_FIRST_BOX_ID` | `0`       | Boxes `first .. first + slots - 1` are used               |
 | `RUNNER_ISOLATE_BOX_BYTES`    | `268435456` | Size of each box's tmpfs (min 1 MiB)                    |
 
 `isolate` needs isolate 2.x installed setuid root with cgroup v2 (`--cg`). The server refuses to
-start when it is missing.
+start when it or `runner-audit` is missing.
+
+If the sandbox cannot start a program, the execution fails with `INTERNAL` instead of reporting a
+normal end with exit code 126 or 127.
+
+#### UIDs
+
+isolate limits processes with `RLIMIT_NPROC`, which the kernel counts per UID on the whole machine.
+Runners that share a kernel (plain containers on one node, unlike Kata) must therefore not share box
+UIDs. `docker/entrypoint.sh` draws a random block of 1000 UIDs at every start, one of two million.
+
+#### Blocked attempts
+
+Each test case runs under a seccomp filter that reports attempts to `runner-audit`, outside the box
+(`audit/runner-audit.c`). The runner logs one line per distinct attempt when the test case ends:
+
+```text
+event=blocked_attempt execution_id=e1 testcase_id=t1 kind=network syscall=connect target=203.0.113.10:443 reason="no network" count=2
+event=limit_exceeded execution_id=e1 testcase_id=t1 limit=memory_limit
+```
+
+| `kind`      | Reported                                                                               |
+|-------------|----------------------------------------------------------------------------------------|
+| `process`   | `fork`, threads                                                                        |
+| `network`   | Connecting or sending to an IP address, the box's own loopback included                |
+| `file`      | Opening a file that is hidden, read-only or not permitted                              |
+| `privilege` | `mount`, `ptrace`, `chroot`, `unshare`, `setuid(0)`, device nodes, ... (refused here, `EPERM`) |
+
+`limit_exceeded` covers time, memory and output, so filling the disk shows up there when it ends the
+program. The log does not change the grade, and it is only a log: nothing reaches the client.
+At most 32 distinct attempts are listed per test case; the rest are counted in one `kind=other` line.
+`target` is chosen by the program: control characters are replaced and it is cut at 200 characters.
+
+Not reported: calls isolate's own filter refuses first (`io_uring`, vsock, `keyctl`), a write that
+fails with `ENOSPC`, file calls other than opening, a device whose driver
+refuses to open although its file permissions allow it (`/dev/kmsg`), and the compilation. 32-bit system calls would
+escape the filter, so they kill the program.
 
 Each box path is mounted as a tmpfs of `RUNNER_ISOLATE_BOX_BYTES` for the duration of one run. It
 holds the program's working directory and its `/tmp`, including the input files, the compiled binary
