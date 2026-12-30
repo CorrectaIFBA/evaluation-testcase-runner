@@ -20,4 +20,21 @@ describe("Pool", () => {
 
     expect(order).toEqual(["first", "second"]);
   });
+
+  test("a failed task returns its item to the pool", async () => {
+    const pool = new Pool(["item"]);
+    const signal = new AbortController().signal;
+
+    await expect(pool.use(signal, () => Promise.reject(new Error("boom")))).rejects.toThrow("boom");
+    expect(await pool.use(signal, async (item) => item)).toBe("item");
+  });
+
+  test("an aborted signal rejects with its reason, without running the task or losing the item", async () => {
+    const pool = new Pool([1]);
+    let ran = false;
+
+    await expect(pool.use(AbortSignal.abort(new Error("cancelled")), async () => void (ran = true))).rejects.toThrow("cancelled");
+    expect(ran).toBe(false);
+    expect(await pool.use(new AbortController().signal, async (item) => item)).toBe(1);
+  });
 });

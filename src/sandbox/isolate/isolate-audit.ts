@@ -57,7 +57,7 @@ export class IsolateAudit {
     await mkdir(dir, { recursive: true, mode: 0o755 });
 
     const child = Bun.spawn([binary, "watch", join(dir, SOCKET_FILE)], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const ready = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<boolean>();
     const errors = new Response(child.stderr).text();
     const output = (async () => {
       const decoder = new TextDecoder();
@@ -65,17 +65,20 @@ export class IsolateAudit {
 
       for await (const chunk of child.stdout) {
         text += decoder.decode(chunk, { stream: true });
-        if (text.startsWith(READY)) ready.resolve();
+        if (text.startsWith(READY)) ready.resolve(true);
       }
-      ready.resolve();
+      ready.resolve(false);
 
       return text;
     })();
     const audit = new IsolateAudit(binary, dir, child, output, errors);
 
-    await ready.promise;
+    // O stdout fecha antes de `exitCode` ser preenchido; por isso o que vale é ter recebido READY.
+    if (!(await ready.promise)) {
+      await audit.stop();
 
-    if (child.exitCode !== null) throw new Error(`runner-audit did not start: ${(await errors).trim()}`);
+      throw new Error(`runner-audit did not start: ${(await errors).trim()}`);
+    }
 
     return audit;
   }

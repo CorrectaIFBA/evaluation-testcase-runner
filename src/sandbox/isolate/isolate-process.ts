@@ -21,6 +21,9 @@ async function spawnIsolate(binary: string, args: string[], signal: AbortSignal)
 
 /** Executa o comando em uma caixa aberta. Lança erro se o próprio isolate falhar, não se o comando falhar. */
 export async function runIsolate(binary: string, box: number, run: SandboxRun, options: string[] = []): Promise<IsolateMeta> {
+  // Um sinal já abortado não dispara "abort": sem isto, o programa rodaria até o fim.
+  run.signal.throwIfAborted();
+
   const metaPath = join(run.workDir, `.isolate-meta-${box}`);
   const exitCode = await spawnIsolate(binary, isolateRunArgs(box, metaPath, run, options), run.signal);
 
