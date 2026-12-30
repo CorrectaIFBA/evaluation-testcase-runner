@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { join } from "node:path";
 import { compileC, type CompilationSources } from "../src/execution/compilation/c-compiler";
-import type { SandboxResult } from "../src/sandbox";
-import { neverAborted, RecordingSandbox, sandboxResult, withTempDir } from "./support";
+import type { SandboxResult, SandboxRun } from "../src/sandbox";
+import { neverAborted, RecordingSandbox, sandboxResult, spyLog, withTempDir } from "./support";
 
 const LIMITS = { timeLimitMs: 1000, memoryLimitBytes: 2048, maxOutputBytes: 512 };
 
@@ -29,11 +29,37 @@ describe("compileC", () => {
     expect(run.audit).toBeFalsy();
   });
 
-  test("compiles the harness as a second translation unit", async () => {
-    const { run, files } = await compile(sandboxResult(), { sourceCode: "source", harness: "harness" });
+  test("compiles the source and the harness in separate boxes and links the objects", async () => {
+    await withTempDir(async (dir) => {
+      const harnessOnDisk: boolean[] = [];
+      const sandbox = new RecordingSandbox(async () => {
+        harnessOnDisk.push(await Bun.file(join(dir, "harness.c")).exists());
 
-    expect(files).toEqual({ "source.c": "source", "harness.c": "harness" });
-    expect(run.command.slice(-3)).toEqual(["source.c", "harness.c", "-lm"]);
+        return sandboxResult({ timeMs: 300 });
+      });
+
+      await compileC(sandbox, { sourceCode: "source", harness: "harness" }, dir, LIMITS, neverAborted());
+
+      expect(sandbox.runs.map((run) => run.inputs)).toEqual([["source.c"], ["harness.c"], ["source.o", "harness.o"]]);
+      expect(sandbox.runs.map((run) => run.outputs)).toEqual([["source.o"], ["harness.o"], ["program"]]);
+      expect(sandbox.runs.map((run) => run.limits.timeLimitMs)).toEqual([1000, 700, 400]);
+      expect(harnessOnDisk).toEqual([false, true, true]);
+    });
+  });
+
+  test("harness diagnostics are logged, never returned", async () => {
+    const warn = spyLog("warn");
+    const respond = (exitCode: number) => (run: SandboxRun) =>
+      run.inputs[0] === "harness.c" ? sandboxResult({ exitCode, stderr: "SECRET" }) : sandboxResult({ stderr: "note" });
+    const outcome = (exitCode: number) =>
+      withTempDir((dir) =>
+        compileC(new RecordingSandbox(respond(exitCode)), { sourceCode: "s", harness: "h" }, dir, LIMITS, neverAborted()),
+      );
+
+    expect(await outcome(0)).toEqual({ success: true, output: "note\nnote" });
+    expect(await outcome(1)).toEqual({ success: false, output: "the question harness could not be compiled" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    mock.restore();
   });
 
   test("a compiler error is a failed result with stdout and stderr", async () => {

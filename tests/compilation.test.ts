@@ -84,6 +84,17 @@ describe.skipIf(!hasGcc)("C compilation", () => {
     expect(Buffer.from(result?.stdout ?? []).toString()).toBe("5");
   });
 
+  test.each([
+    ["#include", `#include "harness.c"\nint unused;`],
+    [".incbin", `__asm__(".section .rodata\\nh: .incbin \\"harness.c\\"\\n.text\\n");\nint add(int a, int b) { return a + b; }`],
+  ])("source cannot read the harness with %s", async (_, source) => {
+    const { events } = await run(request(source, { harness: "int main(void) { return 0; } /* SECRET */" }));
+
+    expect(compilation(events)?.success).toBe(false);
+    expect(compilation(events)?.compiler_output).toContain("harness.c");
+    expect(compilation(events)?.compiler_output).not.toContain("SECRET");
+  });
+
   test("source that also defines main conflicts with the harness", async () => {
     const { events } = await run(request("int main(void) { return 0; }", { harness: "int main(void) { return 1; }" }));
 
