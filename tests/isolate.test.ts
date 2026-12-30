@@ -49,6 +49,7 @@ describe("isolate arguments", () => {
     expect(args).toContain("--cg-mem=65536");
     expect(args).toContain("--fsize=2");
     expect(args).toContain("--processes=1");
+    expect(args).toContain("--dir=dev/shm:tmp");
     expect(args.slice(-3)).toEqual(["--run", "--", "./program"]);
   });
 });
@@ -78,7 +79,7 @@ describe("isolate audit report", () => {
 describe("isolate box tmpfs", () => {
   test("options set the size and keep the box owner and mode", () => {
     expect(tmpfsOptions(256 * 1024 * 1024, { uid: 60007, gid: 60007, mode: 0o755 })).toBe(
-      "size=268435456,mode=755,uid=60007,gid=60007,nosuid,nodev",
+      "size=268435456,nr_inodes=16384,mode=755,uid=60007,gid=60007,nosuid,nodev",
     );
   });
 });

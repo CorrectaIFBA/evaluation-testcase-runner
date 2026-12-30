@@ -30,6 +30,8 @@ export function isolateRunArgs(box: number, metaPath: string, run: SandboxRun, o
     `--stderr=${STDERR_FILE}`,
     "--env=PATH=/usr/bin:/bin",
     "--env=LC_ALL=C",
+    // O padrão do isolate é um tmpfs próprio, fora do limite da caixa. Assim fica no tmpfs dela, como /tmp.
+    "--dir=dev/shm:tmp",
     ...options,
     "--run",
     "--",

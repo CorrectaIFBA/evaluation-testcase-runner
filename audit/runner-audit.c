@@ -15,6 +15,10 @@
  *   {"attached":true,"exec_error":0,"attempts":[{"kind":"network","syscall":"connect",
  *     "target":"203.0.113.10:443","reason":"no network","count":2}]}
  *
+ * Reporting every write would be slow, so the storage limits are noticed from their effect: the box
+ * has no space or no file left, or a file is exactly as large as one may be. This is checked before
+ * the calls that free space, every 50 ms and at the end.
+ *
  * attached is false when the program never started. If "watch" dies, the reported calls fail with
  * ENOSYS: nothing gets through because of it.
  *
@@ -25,6 +29,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <grp.h>
 #include <linux/openat2.h>
 #include <linux/seccomp.h>
@@ -37,13 +42,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
-enum { MAX_ATTEMPTS = 32, MAX_TARGET = 200, MAX_PATH = 4096 };
+enum { SPACE_CHECK_MS = 50, MAX_SCANNED = 20000, MAX_ATTEMPTS = 32, MAX_TARGET = 200, MAX_PATH = 4096 };
 
 static void die(const char *what) {
     fprintf(stderr, "runner-audit: %s: %s\n", what, strerror(errno));
@@ -54,6 +61,10 @@ static void die(const char *what) {
 
 static const int PROCESS_CALLS[] = { SCMP_SYS(clone), SCMP_SYS(clone3), SCMP_SYS(fork), SCMP_SYS(vfork) };
 static const int FILE_CALLS[] = { SCMP_SYS(open), SCMP_SYS(openat), SCMP_SYS(openat2), SCMP_SYS(creat) };
+static const int FREEING_CALLS[] = {
+    SCMP_SYS(unlink), SCMP_SYS(unlinkat), SCMP_SYS(rename), SCMP_SYS(renameat), SCMP_SYS(renameat2),
+    SCMP_SYS(truncate), SCMP_SYS(ftruncate),
+};
 static const int DIRECTORY_CALLS[] = { SCMP_SYS(chdir), SCMP_SYS(fchdir) };
 static const int NETWORK_CALLS[] = { SCMP_SYS(connect), SCMP_SYS(sendmsg), SCMP_SYS(sendmmsg) };
 static const int PRIVILEGED_CALLS[] = {
@@ -82,6 +93,7 @@ static int install_filter(void) {
     if (!filter) die("seccomp_init");
     for (size_t i = 0; i < COUNT(PROCESS_CALLS); i++) notify(filter, PROCESS_CALLS[i], 0, none);
     for (size_t i = 0; i < COUNT(FILE_CALLS); i++) notify(filter, FILE_CALLS[i], 0, none);
+    for (size_t i = 0; i < COUNT(FREEING_CALLS); i++) notify(filter, FREEING_CALLS[i], 0, none);
     for (size_t i = 0; i < COUNT(DIRECTORY_CALLS); i++) notify(filter, DIRECTORY_CALLS[i], 0, none);
     for (size_t i = 0; i < COUNT(NETWORK_CALLS); i++) notify(filter, NETWORK_CALLS[i], 0, none);
     for (size_t i = 0; i < COUNT(PRIVILEGED_CALLS); i++) notify(filter, PRIVILEGED_CALLS[i], 0, none);
@@ -354,29 +366,129 @@ static int refusal(int root, char *path, uint64_t flags) {
     return error;
 }
 
-static void file_attempt(pid_t pid, const char *call, int directory, uint64_t address, uint64_t flags) {
-    char given[MAX_PATH], path[MAX_PATH * 2 + 2], name[96];
+static int open_inside(pid_t pid, const char *directory) {
+    char path[96];
 
+    snprintf(path, sizeof path, "/proc/%d/root%s", pid, directory);
+
+    return open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+}
+
+static bool absolute_path(pid_t pid, int directory, const char *given, char *path, size_t size) {
+    char base[MAX_PATH], name[32];
+
+    if (given[0] == '/') {
+        snprintf(path, size, "%s", given);
+    } else {
+        if (directory == AT_FDCWD) snprintf(name, sizeof name, "cwd");
+        else snprintf(name, sizeof name, "fd/%d", directory);
+        if (!link_inside(pid, name, base, sizeof base)) return false;
+        snprintf(path, size, "%s/%s", base, given);
+    }
+    normalize(path);
+
+    return true;
+}
+
+/* --- Storage limits --- */
+
+static int box_directory = -1; /* Everything the program may write is in the file system of this one. */
+static uint64_t file_size_limit = 0;
+
+static void check_space(void) {
+    static bool full = false, crowded = false;
+    struct statfs space;
+
+    if (box_directory < 0 || fstatfs(box_directory, &space) < 0) return;
+    if (!full && space.f_blocks && !space.f_bavail) {
+        record("file", "write", "/box", "disk full");
+        full = true;
+    }
+    if (!crowded && space.f_files && !space.f_ffree) {
+        record("file", "create", "/box", "too many files");
+        crowded = true;
+    }
+}
+
+/*
+ * Exactly the limit: larger files are the runner's own (program, input), which are not limited. All
+ * of them share one line, under the first name seen, so that many files cannot fill the list.
+ */
+static void check_size(const struct stat *file, const char *path) {
+    static char first[MAX_TARGET + 1] = "";
+
+    if (!file_size_limit || !S_ISREG(file->st_mode) || (uint64_t) file->st_size != file_size_limit) return;
+    if (!first[0]) snprintf(first, sizeof first, "%.*s", MAX_TARGET, path);
+    record("file", "write", first, "reached file size limit");
+}
+
+/* A file about to be removed, replaced or cut. */
+static void check_named_file(pid_t pid, int directory, uint64_t address) {
+    char given[MAX_PATH], path[MAX_PATH * 2 + 2];
+    struct stat file;
+
+    if (!file_size_limit || !read_string(pid, address, given, sizeof given) || !given[0]) return;
+    if (!absolute_path(pid, directory, given, path, sizeof path)) return;
+
+    int root = open_inside(pid, "/");
+    int found = root < 0 ? -1 : (int) openat2_in(root, path);
+
+    if (found >= 0 && fstat(found, &file) == 0) check_size(&file, path);
+    if (found >= 0) close(found);
+    if (root >= 0) close(root);
+}
+
+static void check_open_file(pid_t pid, int descriptor) {
+    char path[64];
+    struct stat file;
+
+    snprintf(path, sizeof path, "/proc/%d/fd/%d", pid, descriptor);
+    if (stat(path, &file) == 0) check_size(&file, "(open file)");
+}
+
+static size_t scan_prefix;
+static const char *scan_name;
+
+static int scan_file(const char *path, const struct stat *file, int type, struct FTW *position) {
+    static int scanned = 0;
+    char shown[MAX_PATH * 2];
+
+    (void) position;
+    if (type == FTW_F) {
+        snprintf(shown, sizeof shown, "%s%s", scan_name, path + scan_prefix);
+        check_size(file, shown);
+    }
+
+    return ++scanned >= MAX_SCANNED;
+}
+
+/* What the program left behind: our descriptor keeps the directory readable after it ended. */
+static void scan(int directory, const char *name) {
+    char path[64];
+
+    if (directory < 0) return;
+    scan_prefix = (size_t) snprintf(path, sizeof path, "/proc/self/fd/%d/.", directory);
+    scan_name = name;
+    nftw(path, scan_file, 16, FTW_PHYS);
+}
+
+/* --- Files the program opens --- */
+
+static void file_attempt(pid_t pid, const char *call, int directory, uint64_t address, uint64_t flags) {
+    char given[MAX_PATH], path[MAX_PATH * 2 + 2];
+
+    if (flags & O_TRUNC) {
+        check_space();
+        check_named_file(pid, directory, address);
+    }
     if (!read_string(pid, address, given, sizeof given) || !given[0]) return;
     /* The common case, a file name in the program's own directory: answered at once. */
     if (directory == AT_FDCWD && !left_directory && given[0] != '/' && !strstr(given, "..")) return;
-    if (given[0] == '/') {
-        snprintf(path, sizeof path, "%s", given);
-    } else {
-        char base[MAX_PATH];
-
-        if (directory == AT_FDCWD) snprintf(name, sizeof name, "cwd");
-        else snprintf(name, sizeof name, "fd/%d", directory);
-        if (!link_inside(pid, name, base, sizeof base)) return;
-        snprintf(path, sizeof path, "%s/%s", base, given);
-    }
-    normalize(path);
+    if (!absolute_path(pid, directory, given, path, sizeof path)) return;
     /* /proc/self would be us here. The dynamic linker always looks for its cache, which the box does not have. */
     if (within(path, "/proc/self") || within(path, "/proc/thread-self") || !strcmp(path, "/etc/ld.so.cache")) return;
 
-    snprintf(name, sizeof name, "/proc/%d/root", pid);
-
-    int root = open(name, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    int root = open_inside(pid, "/");
 
     if (root < 0) return;
     /* As the box user, so permissions are checked for it and not for root. */
@@ -428,6 +540,13 @@ static int handle(const struct seccomp_notif *request) {
         struct open_how how;
 
         if (read_memory(pid, args[2], &how, sizeof how)) file_attempt(pid, label, (int) args[0], args[1], how.flags);
+    } else if (one_of(call, FREEING_CALLS, COUNT(FREEING_CALLS))) {
+        check_space();
+        if (call == SCMP_SYS(ftruncate)) check_open_file(pid, (int) args[0]);
+        else if (call == SCMP_SYS(unlink) || call == SCMP_SYS(truncate)) check_named_file(pid, AT_FDCWD, args[0]);
+        else if (call == SCMP_SYS(unlinkat)) check_named_file(pid, (int) args[0], args[1]);
+        else if (call == SCMP_SYS(rename)) check_named_file(pid, AT_FDCWD, args[1]);
+        else check_named_file(pid, (int) args[2], args[3]);
     } else if (one_of(call, DIRECTORY_CALLS, COUNT(DIRECTORY_CALLS))) {
         left_directory = true;
     } else if (call == SCMP_SYS(connect)) {
@@ -484,6 +603,12 @@ static int watch(const char *socket_path) {
     if (listener < 0) die("pidfd_getfd");
     close(process);
     if (setgroups(0, NULL) < 0 || setegid(box_gid) < 0) die("setegid");
+
+    struct rlimit limit;
+    int temporary = open_inside(peer.pid, "/tmp"), shared = open_inside(peer.pid, "/dev/shm");
+
+    box_directory = open_inside(peer.pid, "/box");
+    if (prlimit(peer.pid, RLIMIT_FSIZE, NULL, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY) file_size_limit = limit.rlim_cur;
     if (write(channel, "", 1) != 1) die("handshake");
 
     struct seccomp_notif *request;
@@ -495,7 +620,10 @@ static int watch(const char *socket_path) {
     /* The program sleeps while we answer, so both may as well share a CPU: much faster in a VM. Older kernels refuse, harmlessly. */
     ioctl(listener, SECCOMP_IOCTL_NOTIF_SET_FLAGS, SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP);
     while (!stopped) {
-        if (poll(ready, 2, -1) < 0) continue;
+        int events = poll(ready, 2, SPACE_CHECK_MS);
+
+        if (events == 0) check_space();
+        if (events <= 0) continue;
         if (ready[1].revents) {
             /* End of file: execv worked. Anything else is its errno. */
             if (read(channel, &exec_error, sizeof exec_error) != sizeof exec_error) exec_error = 0;
@@ -516,6 +644,10 @@ static int watch(const char *socket_path) {
             break; /* No process uses the filter any more. */
         }
     }
+    check_space();
+    scan(box_directory, "/box");
+    scan(temporary, "/tmp");
+    scan(shared, "/dev/shm");
     /* A short program can end before its start was noted above. */
     if (ready[1].fd != -1 && poll(&ready[1], 1, 0) == 1) {
         if (read(channel, &exec_error, sizeof exec_error) != sizeof exec_error) exec_error = 0;
