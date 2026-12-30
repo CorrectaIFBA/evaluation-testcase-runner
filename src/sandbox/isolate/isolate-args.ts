@@ -14,7 +14,7 @@ const kib = (bytes: number) => String(Math.ceil(bytes / KIB));
 export const boxArgs = (box: number) => ["--cg", `--box-id=${box}`];
 
 /** Traduz a execução e seus limites em argumentos de `isolate --run`. */
-export function isolateRunArgs(box: number, metaPath: string, run: SandboxRun): string[] {
+export function isolateRunArgs(box: number, metaPath: string, run: SandboxRun, options: string[] = []): string[] {
   const { limits } = run;
 
   return [
@@ -30,6 +30,9 @@ export function isolateRunArgs(box: number, metaPath: string, run: SandboxRun): 
     `--stderr=${STDERR_FILE}`,
     "--env=PATH=/usr/bin:/bin",
     "--env=LC_ALL=C",
+    // O padrão do isolate é um tmpfs próprio, fora do limite da caixa. Assim fica no tmpfs dela, como /tmp.
+    "--dir=dev/shm:tmp",
+    ...options,
     "--run",
     "--",
     ...run.command,

@@ -1,6 +1,12 @@
 import { chmod, chown, mkdir, stat } from "node:fs/promises";
 import { runCommand } from "../run-command";
 
+/**
+ * Máximo de arquivos e diretórios por caixa. Sem ele, um programa que cria arquivos vazios só pararia no
+ * limite de memória, perto do qual o kernel fica lento e o motivo do término varia.
+ */
+const MAX_BOX_INODES = 16384;
+
 interface Ownership {
   uid: number;
   gid: number;
@@ -16,7 +22,7 @@ async function ownership(path: string): Promise<Ownership> {
 
 /** Monta as opções do tmpfs com o tamanho e o dono informados. */
 export function tmpfsOptions(sizeBytes: number, owner: Ownership): string {
-  return [`size=${sizeBytes}`, `mode=${owner.mode.toString(8)}`, `uid=${owner.uid}`, `gid=${owner.gid}`, "nosuid", "nodev"].join(",");
+  return [`size=${sizeBytes}`, `nr_inodes=${MAX_BOX_INODES}`, `mode=${owner.mode.toString(8)}`, `uid=${owner.uid}`, `gid=${owner.gid}`, "nosuid", "nodev"].join(",");
 }
 
 /**

@@ -7,7 +7,7 @@ lock_root = /run/isolate/locks
 # Created by docker/entrypoint.sh. There is no systemd in the container, so no isolate-cg-keeper.
 cg_root = /sys/fs/cgroup/isolate
 
-# Box N runs as uid/gid 60000 + N. Must cover RUNNER_ISOLATE_FIRST_BOX_ID + RUNNER_SANDBOX_SLOTS.
+# Box N runs as first_uid + N. docker/entrypoint.sh replaces both values at every start. num_boxes must cover RUNNER_ISOLATE_FIRST_BOX_ID + RUNNER_SANDBOX_SLOTS.
 first_uid = 60000
 first_gid = 60000
 num_boxes = 1000

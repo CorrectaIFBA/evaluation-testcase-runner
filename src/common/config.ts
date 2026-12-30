@@ -11,6 +11,7 @@ export interface SandboxConfig {
   kind: (typeof SANDBOX_KINDS)[number];
   slots: number;
   isolatePath: string;
+  auditPath: string;
   firstBoxId: number;
   boxBytes: number;
 }
@@ -60,6 +61,7 @@ const EnvSchema = z.object({
   RUNNER_SANDBOX: optional(z.enum(SANDBOX_KINDS).default("isolate")),
   RUNNER_SANDBOX_SLOTS: optional(integer(1, 1000).default(4)),
   RUNNER_ISOLATE_PATH: optional(z.string().default("isolate")),
+  RUNNER_AUDIT_PATH: optional(z.string().default("runner-audit")),
   RUNNER_ISOLATE_FIRST_BOX_ID: optional(integer(0, 999).default(0)),
   RUNNER_ISOLATE_BOX_BYTES: optional(integer(MIB, Number.MAX_SAFE_INTEGER).default(256 * MIB)),
 });
@@ -98,6 +100,7 @@ export function loadConfig(env: Environment = process.env): Config {
       kind: vars.RUNNER_SANDBOX,
       slots: vars.RUNNER_SANDBOX_SLOTS,
       isolatePath: vars.RUNNER_ISOLATE_PATH,
+      auditPath: vars.RUNNER_AUDIT_PATH,
       firstBoxId: vars.RUNNER_ISOLATE_FIRST_BOX_ID,
       boxBytes: vars.RUNNER_ISOLATE_BOX_BYTES,
     },
